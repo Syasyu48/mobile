@@ -420,8 +420,9 @@ private fun DrawScope.drawSyllabicLetterFragment(
     // stepping scale/glow/yOffset toward their Sung targets after EndTime (checkNextLine), so a
     // held word's settle tail must stay visible instead of being amputated the instant it's Sung.
     val lGlowBlur = if (bloom) lState.glowRadius * emPx
-        else (4f + 12f * lState.glow) * cssPx(wLayout.textLayoutResult, lineAnim.isBackground)
-    val lGlowOpacity = (lState.glow * (if (bloom) 1f else 1.85f)).coerceIn(0f, 1f)  // LetterGlowMultiplier_Opacity = 185%
+        else (4f + 8f * lState.glow) * cssPx(wLayout.textLayoutResult, lineAnim.isBackground)
+    // Spring letters at 80%: a stronger glow sat at full alpha for most of each letter.
+    val lGlowOpacity = (lState.glow * (if (bloom) 1f else 0.8f)).coerceIn(0f, 1f)
     val lShadow = when {
         !lineAnim.suppressShadows && lGlowOpacity > 0.02f ->
             Shadow(color = Color.White.copy(alpha = lGlowOpacity * lineAnim.opacity), blurRadius = lGlowBlur)

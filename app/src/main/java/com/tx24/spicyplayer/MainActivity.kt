@@ -1357,13 +1357,13 @@ private fun LyricsApp(
                             },
                     ) {
                         Spacer(Modifier.height(with(LocalDensity.current) { lyricsTopPx.toDp() }))
-                        // Landscape lyrics scroll like the full page: centred, 30px high against lyrics
+                        // Landscape lyrics scroll like the full page: centred, 60px high against lyrics
                         // at their size here, on the whole page (the low bar comes and goes over it).
                         val centredLiftPx = if (landscape) {
                             val lyricSp = landscapeMetrics.lyricFontSizeSp * settings.lyricsScale(landscape = true)
-                            30f * lyricSp / 56f * density
+                            60f * lyricSp / 56f * density
                         } else {
-                            30f * headerMetrics.lyricsScale * headerMetrics.density + controlsHeightPx / 2f
+                            60f * headerMetrics.lyricsScale * headerMetrics.density + controlsHeightPx / 2f
                         }
                         LyricsPanel(
                             lyrics = state.lyrics,
@@ -1377,7 +1377,7 @@ private fun LyricsApp(
                             romanize = romanize,
                             isPlaying = state.isPlaying,
                             // Compact scrolling keeps the active line near the top; without the
-                            // header, full-page scrolling centres it, 30px high (`GetScrollType`), in the
+                            // header, full-page scrolling centres it, 60px high, in the
                             // space above the controls (whether or not they are showing, so it holds still).
                             activeLineTopPx = headerMetrics.activeLineTopPx.takeUnless { lyricsFullPage || landscape },
                             centredLiftPx = centredLiftPx,

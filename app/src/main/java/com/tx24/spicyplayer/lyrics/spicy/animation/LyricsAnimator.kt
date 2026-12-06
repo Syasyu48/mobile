@@ -55,7 +55,7 @@ class LyricsAnimator(
         }
 
     // ── Splines ──────────────────────────────────────────────────────────────────────────
-    private val scaleSpline = spline(0f to 0.95f, 0.7f to 1.0505f, 1f to 1f)
+    private val scaleSpline = spline(0f to 0.95f, 0.7f to 1.04f, 1f to 1f)
     private val glowSpline = spline(0f to 0f, 0.15f to 1f, 0.6f to 1f, 1f to 0f)
     private val dotScaleSpline = spline(0f to 0.75f, 0.7f to 1.05f, 1f to 1f)
     private val dotYOffsetSpline = spline(0f to 0f, 0.9f to -0.12f, 1f to 0f)
@@ -87,6 +87,11 @@ class LyricsAnimator(
         const val SCALE_DAMPING = 0.64f
         const val Y_OFFSET_FREQUENCY = 1.45f
         const val Y_OFFSET_DAMPING = 0.4f
+        // Spring words rise with less overshoot, so a sung word settles instead of bouncing.
+        const val WORD_Y_OFFSET_DAMPING = 0.52f
+        // Each letter replays the whole rise, so letters are near critically damped to not wobble.
+        const val LETTER_Y_OFFSET_DAMPING = 0.75f
+        const val LETTER_SCALE_DAMPING = 0.8f
         const val GLOW_FREQUENCY = 1.18f
         const val GLOW_DAMPING = 0.56f
 
@@ -107,9 +112,6 @@ class LyricsAnimator(
         // Line-mode whole-line glow spring.
         const val LINE_GLOW_FREQUENCY = 1f
         const val LINE_GLOW_DAMPING = 0.5f
-
-        /** GlowSpline input for a finished letter while its word still has an active letter path. */
-        const val SUNG_LETTER_GLOW = 0.2f
 
         // Distance blur (Shared.ts).
         const val BLUR_MULTIPLIER = 1.25f
@@ -181,13 +183,13 @@ class LyricsAnimator(
     /** Word/letter-group container springs, snapped to resting on creation (reference lazy-init). */
     private inner class WordSprings {
         val scale = SpringSimulation(scaleSpline.at(0f), SCALE_FREQUENCY, SCALE_DAMPING)
-        val yOffset = SpringSimulation(yOffsetSpline.at(0f), Y_OFFSET_FREQUENCY, Y_OFFSET_DAMPING)
+        val yOffset = SpringSimulation(yOffsetSpline.at(0f), Y_OFFSET_FREQUENCY, WORD_Y_OFFSET_DAMPING)
         val glow = SpringSimulation(glowSpline.at(0f), GLOW_FREQUENCY, GLOW_DAMPING)
     }
 
     private inner class LetterSprings {
-        val scale = SpringSimulation(letterScaleSpline.at(0f), SCALE_FREQUENCY, SCALE_DAMPING)
-        val yOffset = SpringSimulation(letterYOffsetSpline.at(0f), Y_OFFSET_FREQUENCY, Y_OFFSET_DAMPING)
+        val scale = SpringSimulation(letterScaleSpline.at(0f), SCALE_FREQUENCY, LETTER_SCALE_DAMPING)
+        val yOffset = SpringSimulation(letterYOffsetSpline.at(0f), Y_OFFSET_FREQUENCY, LETTER_Y_OFFSET_DAMPING)
         val glow = SpringSimulation(glowSpline.at(0f), GLOW_FREQUENCY, GLOW_DAMPING)
     }
 
@@ -1023,7 +1025,7 @@ class LyricsAnimator(
             }
         }
 
-        // 4a: Active word — two-phase per-letter targets.
+        // 4a: Active word — each letter's targets follow its own timing.
         var activeLetterIndex = -1
         var activeLetterPercentage = 0f
         for (i in word.letters.indices) {
@@ -1038,39 +1040,15 @@ class LyricsAnimator(
         return word.letters.mapIndexed { k, letter ->
             val letterState = elementState(processedPosition, letter.startMs, letter.endMs)
 
-            // Defaults: resting.
-            var targetScale = letterScaleSpline.at(0f)
-            var targetYOffset = letterYOffsetSpline.at(0f)
-            var targetGlow = glowSpline.at(0f)
-
-            if (activeLetterIndex != -1) {
-                // Blended by the active letter's own progress.
-                val baseScale = letterScaleSpline.at(activeLetterPercentage)
-                val baseYOffset = letterYOffsetSpline.at(activeLetterPercentage)
-                val baseGlow = glowSpline.at(activeLetterPercentage)
-
-                val restingScale = letterScaleSpline.at(0f)
-                val restingYOffset = letterYOffsetSpline.at(0f)
-                val restingGlow = glowSpline.at(0f)
-
-                val distance = abs(k - activeLetterIndex).toFloat()
-                val falloff = (1f / (1f + distance.pow(2.8f))).coerceAtLeast(0f)
-                val glowFalloff = (1f / (1f + distance * 0.9f)).coerceAtLeast(0f)
-
-                targetScale = restingScale + (baseScale - restingScale) * falloff
-                targetYOffset = restingYOffset + (baseYOffset - restingYOffset) * falloff
-                targetGlow = restingGlow + (baseGlow - restingGlow) * glowFalloff
-            }
-
-            // Overrides: NotSung letters reset to resting; Sung letters in a word with no active
-            // letter hold GlowSpline.at(SungLetterGlow).
-            if (letterState == ElementState.NotSung) {
-                targetScale = letterScaleSpline.at(0f)
-                targetYOffset = letterYOffsetSpline.at(0f)
-                targetGlow = glowSpline.at(0f)
-            } else if (letterState == ElementState.Sung && activeLetterIndex == -1) {
-                targetGlow = glowSpline.at(SUNG_LETTER_GLOW)
-            }
+            // Each letter follows its own timing, so the letters around the active one don't rise
+            // and fall with it. Its glow runs from its start to the word's end, fading out slowly
+            // behind the singing instead of dropping when the next letter starts; the glow curve
+            // bulges past 1 between its two peaks, which over this longer span would hold it at
+            // full strength, so it is capped.
+            val ownProgress = progress(processedPosition, letter.startMs, letter.endMs)
+            val targetScale = letterScaleSpline.at(ownProgress)
+            val targetYOffset = letterYOffsetSpline.at(ownProgress)
+            val targetGlow = glowSpline.at(progress(processedPosition, letter.startMs, word.endMs)).coerceAtMost(1f)
 
             // Gradient: only the actual active letter sweeps (eased); the rest hold base/final.
             val targetGradient = when (letterState) {
