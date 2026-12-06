@@ -462,8 +462,10 @@ private fun DrawScope.drawSyllabicLetterFragment(
             xPos = xPos,
             yPos = yPos + scrollOffset,
             fragmentWidth = textWidth,
-            fullWidth = if (bloom) textWidth else wLayout.fullWordWidth,
-            startXOffset = if (bloom) 0f else wLayout.startXOffset,
+            // Each letter sweeps across its own box, as a letter of its own: against the whole word's
+            // width the first letters were lit within the first sixth of their time, with no sweep.
+            fullWidth = textWidth,
+            startXOffset = 0f,
             gradientPositionPercent = lState.gradientPosition,
             brightAlpha = bright,
             dimAlpha = dim,
