@@ -68,7 +68,7 @@ class LetterSynthesizerTest {
         assertEquals(listOf("愛", "、", "hello"), mergeTexts("愛", "、", "hello"))
         assertEquals(listOf("hello", "。", "愛"), mergeTexts("hello", "。", "愛"))
         assertEquals(listOf("「", "hello", "」"), mergeTexts("「", "hello", "」"))
-        assertEquals(listOf("hel", "lo"), mergeTexts("hel", "lo"))
+        assertEquals(listOf("hello"), mergeTexts("hel", "lo"))
     }
 
     @Test

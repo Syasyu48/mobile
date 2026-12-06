@@ -121,21 +121,36 @@ object RomanizationService {
         return texts.mapIndexed { i, t -> readings.subList(starts[i], starts[i] + t.length) }
     }
 
+    private val LATIN_WORDS = Regex("[\\p{IsLatin}\\p{M}\\p{N}'\u2019]+")
+
+    private fun isLatinWordChar(c: Char): Boolean =
+        c == '\'' || c == '\u2019' || Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN ||
+            Character.getType(c).let { it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() } ||
+            Character.isDigit(c)
+
     /**
      * [texts] with a capital on the first romanized word of the line and of every sentence in it
      * (sou kanzentai? AI? nante → Sou kanzentai? AI? Nante). Words already in Latin letters, and
-     * syllables left unchanged, stay as written.
+     * syllables left unchanged, stay as written. A Line or Static entry holds the whole line, so
+     * this is decided per word: each sentence's first word is checked, whole, against the Latin
+     * words of its source ('cause and 2am stay as written).
      */
     private fun capitalized(original: List<String>, texts: List<String>): List<String> {
         var starts = true
         return texts.mapIndexed { i, text ->
-            val firstLetter = original[i].firstOrNull(Char::isLetter)
-            val latin = firstLetter != null && Character.UnicodeScript.of(firstLetter.code) == Character.UnicodeScript.LATIN
-            val capitalizes = text != original[i] && !latin
+            val written = LATIN_WORDS.findAll(original[i]).map { it.value }.toSet()
+            // Text left as it was isn't romanized, and a capital would pass for it.
+            val changed = text != original[i]
             val chars = text.toCharArray()
             chars.forEachIndexed { at, c ->
                 if (c.isLetter()) {
-                    if (starts && capitalizes) chars[at] = c.uppercaseChar()
+                    if (starts && changed) {
+                        var from = at
+                        while (from > 0 && isLatinWordChar(chars[from - 1])) from--
+                        var to = at
+                        while (to < chars.size && isLatinWordChar(chars[to])) to++
+                        if (String(chars, from, to - from) !in written) chars[at] = c.uppercaseChar()
+                    }
                     starts = false
                 } else if (endsSentence(chars, at)) {
                     starts = true
