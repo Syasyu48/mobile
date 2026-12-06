@@ -92,6 +92,9 @@ class LyricsAnimator(
         // Each letter replays the whole rise, so letters are near critically damped to not wobble.
         const val LETTER_Y_OFFSET_DAMPING = 0.75f
         const val LETTER_SCALE_DAMPING = 0.8f
+        /** A letter's glow is full this far into the letter, and starts to fade at this point of its span to the word's end. */
+        const val LETTER_GLOW_RISE = 0.15f
+        const val LETTER_GLOW_HOLD_UNTIL = 0.6f
         const val GLOW_FREQUENCY = 1.18f
         const val GLOW_DAMPING = 0.56f
 
@@ -1041,14 +1044,18 @@ class LyricsAnimator(
             val letterState = elementState(processedPosition, letter.startMs, letter.endMs)
 
             // Each letter follows its own timing, so the letters around the active one don't rise
-            // and fall with it. Its glow runs from its start to the word's end, fading out slowly
-            // behind the singing instead of dropping when the next letter starts; the glow curve
-            // bulges past 1 between its two peaks, which over this longer span would hold it at
-            // full strength, so it is capped.
+            // and fall with it. Its glow comes in over the first part of the letter itself, so it
+            // is there as the letter starts, and fades out slowly behind the singing, over the span
+            // from the letter's start to the word's end, instead of dropping when the next letter
+            // starts. (Stretching the rise over that span too made a held word's glow build late
+            // and weak.)
             val ownProgress = progress(processedPosition, letter.startMs, letter.endMs)
             val targetScale = letterScaleSpline.at(ownProgress)
             val targetYOffset = letterYOffsetSpline.at(ownProgress)
-            val targetGlow = glowSpline.at(progress(processedPosition, letter.startMs, word.endMs)).coerceAtMost(1f)
+            val spanProgress = progress(processedPosition, letter.startMs, word.endMs)
+            val glowIn = (ownProgress / LETTER_GLOW_RISE).coerceIn(0f, 1f)
+            val glowOut = if (spanProgress < LETTER_GLOW_HOLD_UNTIL) 1f else glowSpline.at(spanProgress).coerceIn(0f, 1f)
+            val targetGlow = minOf(glowIn, glowOut)
 
             // Gradient: only the actual active letter sweeps (eased); the rest hold base/final.
             val targetGradient = when (letterState) {
