@@ -6,7 +6,7 @@ import java.text.Normalizer
 /**
  * Japanese spelled the way romanized lyric pages write it: the dictionary reads the whole line,
  * long vowels stay as written ("kyou", "koohii"), particles are spelled as said ("wa", "e",
- * "wo"), and words are spaced with their endings kept on them ("kimi no namae wo yonde ita").
+ * "o"), and words are spaced with their endings kept on them ("kimi no namae o yonde ita").
  */
 internal object WrittenJapanese {
 
@@ -93,7 +93,6 @@ internal object WrittenJapanese {
         var lastVowel = ""
         pieces.forEachIndexed { k, (syllable, piece, newWord) ->
             var out = when {
-                piece == "ヲ" -> "wo"
                 !piece.endsWith('っ') && !piece.endsWith('ッ') -> KanaRomanizer.written(piece)
                 else -> {
                     // The consonant the stop doubles, from the first sound after it.
