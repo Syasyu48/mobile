@@ -24,15 +24,19 @@ internal class OversizedLyricScroll(private val rows: List<TimedLyricRow>) {
     private fun buildPages(visibleHeight: Float) {
         pageHeight = visibleHeight
         pages.clear()
-        val limit = (rows.last().bottom - visibleHeight).coerceAtLeast(0f)
+        val limit = (rows.maxOf { it.bottom } - visibleHeight).coerceAtLeast(0f)
         var offset = 0f
+        var start = Long.MIN_VALUE
         for (row in rows) {
+            start = maxOf(start, row.startMs)
             if (row.bottom <= offset + visibleHeight) continue
             // Put the newly sung row at the top of the next page. End-align the final page
             // so the rest of the view is still filled with lyrics.
             val next = minOf(row.top, limit)
             if (next <= offset) continue
-            pages += Page(row.startMs, next)
+            // One time can only select one page, even if several rows start together.
+            if (pages.lastOrNull()?.startMs == start) pages.removeAt(pages.lastIndex)
+            pages += Page(start, next)
             offset = next
         }
     }
@@ -73,22 +77,15 @@ internal class OversizedLyricScroll(private val rows: List<TimedLyricRow>) {
                 }
             }
             // A line without distinct word times still has the line-mode wipe's top-to-bottom pace.
-            val hasRowTimes = wordSynced && rows.zipWithNext().any { (a, b) -> a.startMs < b.startMs }
+            val hasRowTimes = wordSynced && (1 until rows.size).any { rows[it - 1].startMs < rows[it].startMs }
             val lyricHeight = (layout.lyricHeight ?: layout.height).coerceAtLeast(1f)
-            // Overlapping and out-of-order spans must not pull the viewport back to an earlier row.
-            val ordered = mutableListOf<TimedLyricRow>()
-            for (row in rows) {
-                val previous = ordered.lastOrNull()
+            for (index in rows.indices) {
+                val row = rows[index]
                 val start = if (hasRowTimes) row.startMs.coerceIn(line.startMs, maxOf(line.startMs, line.endMs))
                     else line.startMs + ((row.top / lyricHeight).coerceIn(0f, 1f) * line.duration).roundToLong()
-                val bottom = maxOf(previous?.bottom ?: row.bottom, row.bottom)
-                if (previous != null && start <= previous.startMs) {
-                    ordered[ordered.lastIndex] = previous.copy(bottom = bottom)
-                } else {
-                    ordered += row.copy(startMs = start, bottom = bottom)
-                }
+                rows[index] = row.copy(startMs = start)
             }
-            return OversizedLyricScroll(ordered)
+            return OversizedLyricScroll(rows)
         }
     }
 }

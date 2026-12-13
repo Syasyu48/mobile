@@ -220,6 +220,8 @@ fun LyricsView(
         val canvasHeightUpdated by rememberUpdatedState(canvasHeight)
         // The lyrics fade out over the last 64dp; credits brought into view stay clear of it.
         val fadeStops = lyricsMaskStops(canvasHeight, density.density * maskScale)
+        val pinnedFadePx = PINNED_FADE_DP * density.density
+        val pinnedFadeUpdated by rememberUpdatedState(pinnedFadePx)
         val topFadeUpdated by rememberUpdatedState(canvasHeight * fadeStops.innerTop)
         val bottomFadeUpdated by rememberUpdatedState(canvasHeight * (1f - fadeStops.innerBottom))
         LaunchedEffect(centerY, alignTop) { wake.trySend(Unit) }
@@ -407,9 +409,12 @@ fun LyricsView(
                         val bloomEarly = bloomScroll != null && scrollConfigUpdated.bloomEarly
                         val leadMs = if (bloomEarly) bloomScroll!!.leadMs else scrollConfigUpdated.leadMs
                         val gap = lineGapUpdated
-                        val viewBottom = canvasHeightUpdated - maskBottomUpdated() - bottomFadeUpdated
+                        val viewBottom = lyricsReadableBottom(
+                            canvasHeightUpdated, bottomFadeUpdated, maskBottomUpdated(), pinnedFadeUpdated,
+                            controlsClearanceUpdated(),
+                        )
                         val followTop = maxOf(topFadeUpdated, gap)
-                        val followBottom = minOf(viewBottom, canvasHeightUpdated - controlsClearanceUpdated()) - gap
+                        val followBottom = viewBottom - gap
                         val usableHeight = followBottom - followTop
                         // A lead with no words of its own uses its first background vocal as its anchor.
                         fun displayIndex(index: Int): Int {
@@ -559,7 +564,8 @@ fun LyricsView(
                             // An interlude's offset is already the centre of its dots, in a row
                             // one lyric line tall.
                             val half = when {
-                                alignTopUpdated -> if (layout.isInterlude) -interludeCentreOf(layout) else 0f
+                                alignTopUpdated -> if (layout.isInterlude) -interludeCentreOf(layout)
+                                    else topFocusLift(layout.height, centerYUpdated, followTop, followBottom)
                                 layout.isInterlude -> 0f
                                 else -> focusLift(
                                     lineHeight = layout.height,
@@ -594,7 +600,7 @@ fun LyricsView(
                         if (!isStatic && aimed != null && lastLine != null && footerHeightUpdated > 0f &&
                             currentTime >= (currentLines.maxOfOrNull { it.endMs } ?: Long.MAX_VALUE)) {
                             val contentBottom = lastLine.yOffset + lastLine.height + accumulatedY + footerHeightUpdated
-                            val reachable = canvasHeightUpdated - maskBottomUpdated() - bottomFadeUpdated - centerYUpdated - contentBottom
+                            val reachable = viewBottom - centerYUpdated - contentBottom
                             if (aimed > reachable) targetY = maxOf(reachable, aimed - canvasHeightUpdated * 0.4f)
                         }
                         val targetVisiblePx = targetIndex?.let { index ->
@@ -677,9 +683,8 @@ fun LyricsView(
         // The sole renderer mask: transparent through 16dp, ramping to opaque at 64dp, with a
         // symmetric bottom edge. Pinned credits lift the bottom edge above them: the lyrics fade
         // out over the 48dp just above.
-        val maskStops = lyricsMaskStops(canvasHeight, density.density * maskScale)
+        val maskStops = fadeStops
         val fadeBrush = remember(maskStops) { maskBrush(maskStops) }
-        val pinnedFadePx = PINNED_FADE_DP * density.density
 
         // Where each credit row sits below the last line, in content space (before scrolling).
         // Shared by drawing and tapping so a tap always lands on what was drawn.
@@ -898,6 +903,12 @@ private const val REST_POLL_MS = 150L
 internal fun focusLift(lineHeight: Float, focusY: Float, viewBottom: Float, gap: Float): Float {
     val clearBottom = lineHeight - (viewBottom - gap - focusY)
     return minOf(maxOf(lineHeight / 2f, clearBottom), (focusY - gap).coerceAtLeast(0f))
+}
+
+/** Keep the Top anchor unless a whole line fits higher up, clear of the lower edge. */
+internal fun topFocusLift(lineHeight: Float, focusY: Float, top: Float, bottom: Float): Float {
+    if (lineHeight > bottom - top) return 0f
+    return (focusY + lineHeight - bottom).coerceAtLeast(0f)
 }
 
 /** The nominal frame interval in seconds for a display refresh rate; 60 Hz when it's unknown. */

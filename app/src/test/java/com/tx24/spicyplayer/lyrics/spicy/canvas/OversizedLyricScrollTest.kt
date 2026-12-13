@@ -62,4 +62,15 @@ class OversizedLyricScrollTest {
         assertEquals(OversizedLyricScroll.Page(100L, 200f), rapid.pageAt(100L, 100f))
         assertEquals(OversizedLyricScroll.Page(150L, 300f), rapid.pageAt(150L, 100f))
     }
+
+    @Test fun simultaneousAndReversedStartsSelectTheFurthestPageAtThatTime() {
+        val line = OversizedLyricScroll(listOf(
+            TimedLyricRow(0L, 0f, 100f),
+            TimedLyricRow(200L, 100f, 200f),
+            TimedLyricRow(200L, 200f, 300f),
+            TimedLyricRow(180L, 300f, 400f),
+        ))
+        assertEquals(null, line.pageAt(199L, 100f))
+        assertEquals(OversizedLyricScroll.Page(200L, 300f), line.pageAt(200L, 100f))
+    }
 }

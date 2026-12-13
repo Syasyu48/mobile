@@ -47,6 +47,21 @@ class ScrollManagerTest {
         }
     }
 
+    @Test fun aLaterPageRetargetsAnInFlightGlide() {
+        for (smooth in listOf(false, true)) {
+            val manager = ScrollManager().apply { smoothScrolling = smooth }
+            fun scrollTo(y: Float) = manager.updateScroll(1f / 60f, height, 0, y, withinOversizedLine = true)
+            scrollTo(-200f)
+            repeat(6) { scrollTo(-600f) }
+            val before = manager.animScrollY
+            assertTrue(before in -599f..-201f)
+            scrollTo(-950f)
+            assertTrue(manager.animScrollY in -949f..before)
+            repeat(120) { scrollTo(-950f) }
+            assertEquals(-950f, manager.animScrollY, 0.01f)
+        }
+    }
+
     @Test fun oversizedFollowRespectsADragThenResumesInsideTheSameLine() {
         fun follow(travel: Float, snap: Boolean = false) = scroll.updateScroll(
             1f / 60f, height, 0, -300f - travel, snap = snap, withinOversizedLine = true,
