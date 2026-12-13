@@ -120,6 +120,8 @@ fun LyricsView(
     pinnedFooter: PinnedFooterMode = PinnedFooterMode.Off,
     /** How far up from the bottom the lyrics are covered (pinned credits); they fade out above it. */
     maskBottomPx: () -> Float = { 0f },
+    /** The lyrics viewport also ends above the playback controls when they show. */
+    controlsClearancePx: () -> Float = { 0f },
     /** Scales the top and bottom edge fade; under 1 for a window too small for the full one. */
     maskScale: Float = 1f,
     translation: TranslationPresentation? = null,
@@ -217,7 +219,9 @@ fun LyricsView(
         val alignTopUpdated by rememberUpdatedState(alignTop)
         val canvasHeightUpdated by rememberUpdatedState(canvasHeight)
         // The lyrics fade out over the last 64dp; credits brought into view stay clear of it.
-        val bottomFadeUpdated by rememberUpdatedState(canvasHeight * (1f - lyricsMaskStops(canvasHeight, density.density * maskScale).innerBottom))
+        val fadeStops = lyricsMaskStops(canvasHeight, density.density * maskScale)
+        val topFadeUpdated by rememberUpdatedState(canvasHeight * fadeStops.innerTop)
+        val bottomFadeUpdated by rememberUpdatedState(canvasHeight * (1f - fadeStops.innerBottom))
         LaunchedEffect(centerY, alignTop) { wake.trySend(Unit) }
         val footerMetrics = remember(canvasWidth, density.density, fontSizeScale, lyricsType) {
             LyricsLayoutMetrics(canvasWidth, density.density, lyricsType, fontSizeScale)
@@ -263,6 +267,7 @@ fun LyricsView(
         }
         val viewStateUpdated by rememberUpdatedState(viewState)
         val maskBottomUpdated by rememberUpdatedState(maskBottomPx)
+        val controlsClearanceUpdated by rememberUpdatedState(controlsClearancePx)
         // Recalculate layouts whenever the lyrics, dimensions, or font size change.
         // A newer key cancels a measurement still running, so only the latest one lands.
         LaunchedEffect(lines, letterConfig, canvasWidth, fontSizeScale, romanize, documentId, incomingType, incomingFooter, fontKey, translation, romanizationMode) {
@@ -328,6 +333,11 @@ fun LyricsView(
             var rippleHeights = FloatArray(0)
             var stillFrames = 0
             var lastLayouts: List<LineLayout>? = null
+            var oversizedLayout: LineLayout? = null
+            var oversizedScroll: OversizedLyricScroll? = null
+            var followTime = Long.MIN_VALUE
+            var previousScrollIndex: Int? = null
+            var previousPageStart: Long? = null
             var sweepGeometries: Array<LineSweepGeometry?> = arrayOfNulls(0)
             var sweepMeasured = BooleanArray(0)
             var rowGeometries: Array<LineSweepGeometry?> = arrayOfNulls(0)
@@ -362,10 +372,15 @@ fun LyricsView(
                     val relaid = currentLayouts !== lastLayouts
                     if (relaid) {
                         rippleHeights = FloatArray(currentLayouts.size) { currentLayouts[it].height }
+                        oversizedLayout = null
                     }
                     if (lastLayouts != null && relaid) scrollManager.onRelayout()
                     lastLayouts = currentLayouts
                     val currentTime = currentTimeProvider()
+                    // Small backwards clock corrections should not reverse a karaoke scroll.
+                    if (!isPlayingUpdated || currentTime >= followTime || currentTime < followTime - 40L) {
+                        followTime = currentTime
+                    }
 
                     val deltaTime = frameDeltaSeconds(frameTimeNanos, lastFrameTimeNanos, frameIntervalS, resumed)
                     lastFrameTimeNanos = frameTimeNanos
@@ -391,7 +406,29 @@ fun LyricsView(
                         val bloomScroll = if (timedScrollUpdated) BloomMotion.scroll(currentLines, currentTime.toDouble()) else null
                         val bloomEarly = bloomScroll != null && scrollConfigUpdated.bloomEarly
                         val leadMs = if (bloomEarly) bloomScroll!!.leadMs else scrollConfigUpdated.leadMs
-                        val decision = scrollPolicy.decide(currentLines, currentTime, leadMs = leadMs)
+                        val gap = lineGapUpdated
+                        val viewBottom = canvasHeightUpdated - maskBottomUpdated() - bottomFadeUpdated
+                        val followTop = maxOf(topFadeUpdated, gap)
+                        val followBottom = minOf(viewBottom, canvasHeightUpdated - controlsClearanceUpdated()) - gap
+                        val usableHeight = followBottom - followTop
+                        // A lead with no words of its own uses its first background vocal as its anchor.
+                        fun displayIndex(index: Int): Int {
+                            val next = currentLayouts.getOrNull(index + 1)
+                            if (currentLayouts[index].line.words.isEmpty() && next != null && next.isBackground &&
+                                next.line.groupId == currentLayouts[index].line.groupId) return index + 1
+                            return index
+                        }
+                        fun needsFollowing(layout: LineLayout) = !isStatic && !layout.line.untimed &&
+                            !layout.isInterlude && usableHeight > 0f && layout.height > usableHeight
+                        fun hasWordTiming(line: Line) =
+                            lyricsType == LyricsType.Syllable && !line.lineTimed && !line.translationReplaces
+                        val decision = scrollPolicy.decide(currentLines, currentTime, leadMs = leadMs) { index ->
+                            val layout = currentLayouts[displayIndex(index)]
+                            if (!needsFollowing(layout)) return@decide false
+                            val line = layout.line
+                            val sungEnd = if (hasWordTiming(line)) line.words.maxOfOrNull { it.endMs } else null
+                            currentTime < (sungEnd ?: line.endMs)
+                        }
                         animStates = animator.animate(currentLines, currentTime, deltaTime, scrollManager.hideLineBlur, lyricsType, romanizationLinesUpdated,
                             scrollTarget = decision.targetIndex,
                             earlySungBefore = if (bloomEarly) decision.targetIndex ?: -1 else -1,
@@ -499,24 +536,36 @@ fun LyricsView(
 
                         // 2. Resolve the lead/background overlap policy, then anchor
                         // that one line: its centre at the focus point, or its top (compact mode).
-                        // A lead with no words of its own (the line is only background vocals)
-                        // has no height; its background vocals stand in for it.
-                        val targetIndex = decision.targetIndex?.let { index ->
-                            val next = currentLayouts.getOrNull(index + 1)
-                            if (currentLayouts[index].line.words.isEmpty() && next != null && next.isBackground &&
-                                next.line.groupId == currentLayouts[index].line.groupId) index + 1 else index
-                        }
+                        val targetIndex = decision.targetIndex?.let(::displayIndex)
+                        var withinOversizedLine = false
+                        var pageStart: Long? = null
                         var targetY: Float? = targetIndex?.let { index ->
+                            val layout = currentLayouts[index]
+                            val line = layout.line
+                            if (needsFollowing(layout)) {
+                                if (oversizedLayout !== layout) {
+                                    oversizedScroll = OversizedLyricScroll.fromLayout(layout, hasWordTiming(line))
+                                    oversizedLayout = layout
+                                }
+                                // The top edge of the list still limits the first line, and Top
+                                // alignment can already put the start above the fade.
+                                val startTop = minOf(followTop, centerYUpdated + scrollManager.topY + settledYScratch[index])
+                                val page = oversizedScroll!!.pageAt(followTime, followBottom - startTop)
+                                val travel = page?.travel ?: 0f
+                                withinOversizedLine = true
+                                pageStart = page?.startMs
+                                return@let startTop - centerYUpdated - settledYScratch[index] - travel
+                            }
                             // An interlude's offset is already the centre of its dots, in a row
                             // one lyric line tall.
                             val half = when {
-                                alignTopUpdated -> if (currentLayouts[index].isInterlude) -interludeCentreOf(currentLayouts[index]) else 0f
-                                currentLayouts[index].isInterlude -> 0f
+                                alignTopUpdated -> if (layout.isInterlude) -interludeCentreOf(layout) else 0f
+                                layout.isInterlude -> 0f
                                 else -> focusLift(
-                                    lineHeight = currentLayouts[index].height,
+                                    lineHeight = layout.height,
                                     focusY = centerYUpdated,
-                                    viewBottom = canvasHeightUpdated - maskBottomUpdated() - bottomFadeUpdated,
-                                    gap = lineGapUpdated,
+                                    viewBottom = viewBottom,
+                                    gap = gap,
                                 )
                             }
                             -(settledYScratch[index] + half)
@@ -602,15 +651,20 @@ fun LyricsView(
                             deltaTime, totalContentHeight, scrollIndex.takeIf { targetY != null }, targetY,
                             snap = decision.motion == ScrollMotion.SNAP,
                             targetVisiblePx = scrollVisiblePx,
+                            withinOversizedLine = withinOversizedLine,
                         )
                         if (bloomUpdated) {
+                            val pageTurn = withinOversizedLine && scrollIndex == previousScrollIndex &&
+                                pageStart != previousPageStart && !scrollManager.hideLineBlur
                             val moving = ripple.update(beforeScroll, scrollManager.animScrollY, scrollIndex,
                                 newDynamicYOffsets, rippleHeights, centerYUpdated, canvasHeightUpdated,
                                 deltaTime, decision.motion == ScrollMotion.SNAP || relaid,
-                                scrollManager.hideLineBlur, timedMs = bloomScroll?.ms ?: 0)
+                                scrollManager.hideLineBlur, timedMs = bloomScroll?.ms ?: 0, pageTurn = pageTurn)
                             val now = if (moving) frameTimeNanos else 0L
                             if (trailNow != now) trailNow = now
                         } else if (trailNow != 0L) trailNow = 0L
+                        previousScrollIndex = scrollIndex
+                        previousPageStart = pageStart
                     }
                     val still = !isPlayingUpdated && !scrollManager.isUserScrolling &&
                         animStates == previousStates && dynamicYOffsets === previousOffsets &&

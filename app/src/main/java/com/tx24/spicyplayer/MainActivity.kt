@@ -2369,6 +2369,7 @@ private fun LyricsPanelContent(
                 viewState = viewState,
                 pinnedFooter = pinnedFooter,
                 maskBottomPx = maskBottomPx,
+                controlsClearancePx = noticeBottomPx,
                 maskScale = maskScale,
                 footer = remember(lyrics, translation, textCredits, romanizationCredit) {
                     LyricsFooter(
